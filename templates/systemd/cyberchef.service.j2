@@ -1,0 +1,72 @@
+{#
+SPDX-FileCopyrightText: 2023 Slavi Pantaleev
+SPDX-FileCopyrightText: 2024 Nikita Chernyi
+SPDX-FileCopyrightText: 2025 Suguru Hirahara
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+#}
+
+[Unit]
+Description=CyberChef ({{ cyberchef_identifier }})
+{% for service in cyberchef_systemd_required_services_list %}
+Requires={{ service }}
+After={{ service }}
+{% endfor %}
+{% for service in cyberchef_systemd_wanted_services_list %}
+Wants={{ service }}
+{% endfor %}
+DefaultDependencies=no
+
+[Service]
+Type=simple
+Environment="HOME={{ devture_systemd_docker_base_systemd_unit_home_path }}"
+ExecStartPre=-{{ devture_systemd_docker_base_host_command_sh }} -c '{{ devture_systemd_docker_base_host_command_docker }} stop -t {{ devture_systemd_docker_base_container_stop_grace_time_seconds }} {{ cyberchef_identifier }} 2>/dev/null || true'
+ExecStartPre=-{{ devture_systemd_docker_base_host_command_sh }} -c '{{ devture_systemd_docker_base_host_command_docker }} rm {{ cyberchef_identifier }} 2>/dev/null || true'
+
+{#
+  When using the pulled image, root access with write permission is required.
+  See: https://raw.githubusercontent.com/gchq/CyberChef/refs/heads/master/Dockerfile
+#}
+ExecStartPre={{ devture_systemd_docker_base_host_command_docker }} create \
+      --rm \
+      --name={{ cyberchef_identifier }} \
+      --log-driver=none \
+      {% if cyberchef_container_image_self_build %}
+      --user={{ cyberchef_uid }}:{{ cyberchef_gid }} \
+      {% endif %}
+      --cap-drop=ALL \
+      {% if cyberchef_container_image_self_build %}
+      {% else %}
+      --cap-add=CHOWN \
+      --cap-add=SETGID \
+      --cap-add=SETUID \
+      {% endif %}
+      {% if cyberchef_container_image_self_build %}
+      --read-only \
+      {% endif %}
+      --network={{ cyberchef_container_network }} \
+      {% if cyberchef_container_http_host_bind_port %}
+      -p {{ cyberchef_container_http_host_bind_port }}:{{ cyberchef_container_http_port }} \
+      {% endif %}
+      --env-file={{ cyberchef_base_path }}/env \
+      --label-file={{ cyberchef_base_path }}/labels \
+      {% for arg in cyberchef_container_extra_arguments %}
+      {{ arg }} \
+      {% endfor %}
+      {{ cyberchef_container_image_self_build_name if cyberchef_container_image_self_build else cyberchef_container_image }}
+
+{% for network in cyberchef_container_additional_networks %}
+ExecStartPre={{ devture_systemd_docker_base_host_command_docker }} network connect {{ network }} {{ cyberchef_identifier }}
+{% endfor %}
+
+ExecStart={{ devture_systemd_docker_base_host_command_docker }} start --attach {{ cyberchef_identifier }}
+
+ExecStop=-{{ devture_systemd_docker_base_host_command_sh }} -c '{{ devture_systemd_docker_base_host_command_docker }} stop -t {{ devture_systemd_docker_base_container_stop_grace_time_seconds }} {{ cyberchef_identifier }} 2>/dev/null || true'
+ExecStop=-{{ devture_systemd_docker_base_host_command_sh }} -c '{{ devture_systemd_docker_base_host_command_docker }} rm {{ cyberchef_identifier }} 2>/dev/null || true'
+
+Restart=always
+RestartSec=30
+SyslogIdentifier={{ cyberchef_identifier }}
+
+[Install]
+WantedBy=multi-user.target
